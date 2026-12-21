@@ -1,1 +1,15 @@
-data/*
+# Secrets
+.env
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Build and local outputs
+cdk.out/
+.local/
+*.joblib
+*.tar.gz
+mlops/outputs.json
+mlops/response.json

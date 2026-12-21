@@ -1,0 +1,10 @@
+# v3 of the SageMaker SDK changed the API this project uses
+sagemaker<3
+boto3
+pyyaml
+aws-cdk-lib
+constructs
+pandas
+scikit-learn
+joblib
+pytest
