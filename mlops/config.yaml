@@ -1,0 +1,23 @@
+# Project settings shared by the pipeline, infrastructure and workflows. No secrets here.
+project: noshow
+region: us-east-1
+github_repo: Sooriyakumar23/Applied-AI-Deployment   # only this repo may assume the deploy role
+
+training:
+  sklearn_version: "1.2-1"           # SageMaker scikit-learn container
+  processing_instance: ml.t3.medium
+  training_instance: ml.m5.large
+
+bands:
+  target_recall: 0.60        # cut 1: still catch about 60% of no-shows
+  high_risk_fraction: 0.15   # cut 2: the riskiest 15% of appointments are "high"
+
+gate:
+  min_roc_auc: 0.65
+  min_recall: 0.55
+  max_regression: 0.02       # a new model's AUC may be at most this far below the approved one
+
+serving:
+  endpoint_name: noshow-endpoint
+  memory_mb: 2048
+  max_concurrency: 2
