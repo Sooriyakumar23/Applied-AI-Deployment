@@ -1,4 +1,4 @@
-"""Local tests: the registration gate rejects bad models and the risk bands behave."""
+"""Local tests: the gate rejects bad models, risk bands behave, PII is redacted and unsafe drafts are caught."""
 import os
 import sys
 
@@ -9,6 +9,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(ROOT, "mlops"), os.path.join(ROOT, "app")]
 
 from evaluate import check_gate, compute_metrics  # noqa: E402
+from services import Draft, check_draft, redact  # noqa: E402
 from train import FEATURES, LABEL, build_model, choose_cuts, risk_band  # noqa: E402
 
 # Fixed here rather than read from config.yaml, so raising the config threshold
@@ -81,3 +82,32 @@ def test_choose_cuts_are_ordered():
     # When the riskiest fraction is too large for cut 2 to sit above cut 1, it moves halfway to 1.0
     cut1, cut2 = choose_cuts(y, proba, 0.60, 0.90)
     assert 0 <= cut1 < cut2 <= 1
+
+
+# --- App: PII redaction and draft validation (no AWS calls) ---
+
+def test_pii_is_redacted():
+    note = ("Nimal Silva asked us to call his wife on 077 123 4567. "
+            "NIC 199012345678, email nimal.silva@example.com.")
+    text, count = redact(note, "Nimal Silva", "0771234567")
+    for detail in ("Nimal", "Silva", "077 123 4567", "199012345678", "nimal.silva@example.com"):
+        assert detail not in text
+    assert count >= 4
+
+
+def test_medical_draft_is_rejected():
+    draft = Draft(sms="Hello [PATIENT_NAME], please bring your diabetes results on Monday.")
+    assert any("medical" in problem for problem in check_draft(draft, "medium"))
+
+
+def test_high_band_without_call_script_has_one_problem():
+    draft = Draft(sms="Hello [PATIENT_NAME], see you on Monday at 9:30. Reply YES to confirm.")
+    assert check_draft(draft, "high") == ["high risk needs a call script"]
+
+
+def test_clean_medium_draft_passes():
+    draft = Draft(
+        sms="Hello [PATIENT_NAME], a reminder of your appointment on Monday at 9:30. Reply YES to confirm.",
+        reasons=["Booked far ahead"],
+    )
+    assert check_draft(draft, "medium") == []
