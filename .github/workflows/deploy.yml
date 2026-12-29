@@ -1,0 +1,124 @@
+# Deploy an approved model version to the endpoint. Started by an approval, or by hand to redeploy or roll back.
+name: deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Approved model version to deploy (empty = latest approved; an older number rolls back)"
+        required: false
+        default: ""
+
+concurrency: deploy
+
+permissions:
+  id-token: write   # GitHub OIDC token for AWS
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mlops
+    env:
+      ENDPOINT_NAME: noshow-endpoint
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"   # the CDK CLI needs Node 22 or later
+      - name: Install CDK and requirements
+        run: |
+          npm install -g aws-cdk
+          pip install -r requirements.txt
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Pick the approved version
+        id: pick
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [ -z "$VERSION" ]; then
+            arn=$(aws sagemaker list-model-packages --model-package-group-name noshow-models \
+              --model-approval-status Approved --sort-by CreationTime --sort-order Descending \
+              --max-results 1 --no-paginate --query 'ModelPackageSummaryList[0].ModelPackageArn' --output text)
+            if [ -z "$arn" ] || [ "$arn" = "None" ]; then
+              echo "::error::No approved model version found"
+              exit 1
+            fi
+          else
+            if ! [[ "$VERSION" =~ ^[0-9]+$ ]]; then
+              echo "::error::Version must be a number, got '$VERSION'"
+              exit 1
+            fi
+            account=$(aws sts get-caller-identity --query Account --output text)
+            arn="arn:aws:sagemaker:${AWS_REGION}:${account}:model-package/noshow-models/${VERSION}"
+          fi
+          status=$(aws sagemaker describe-model-package --model-package-name "$arn" \
+            --query ModelApprovalStatus --output text)
+          if [ "$status" != "Approved" ]; then
+            echo "::error::Version ${arn##*/} is $status; only Approved versions can be deployed"
+            exit 1
+          fi
+          echo "arn=$arn" >> "$GITHUB_OUTPUT"
+          echo "version=${arn##*/}" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy the endpoint and guardrail
+        env:
+          ARN: ${{ steps.pick.outputs.arn }}
+          VERSION: ${{ steps.pick.outputs.version }}
+        run: |
+          cdk deploy noshow-serving --app "python infra.py" --require-approval never \
+            -c model_package_arn="$ARN" -c model_version="$VERSION" --outputs-file outputs.json
+
+      - name: Smoke test
+        run: |
+          body='{"gender": "M", "neighbourhood": "JARDIM CAMBURI", "appointment_weekday": "Monday",
+                 "age": 24, "lead_days": 21, "scholarship": 0, "hypertension": 0, "diabetes": 0,
+                 "alcoholism": 0, "handicap": 0, "sms_received": 0}'
+          # The first call to a serverless endpoint is slow while it starts, so allow a few tries
+          for attempt in 1 2 3; do
+            if aws sagemaker-runtime invoke-endpoint --endpoint-name "$ENDPOINT_NAME" \
+                --content-type application/json --accept application/json \
+                --cli-binary-format raw-in-base64-out --cli-read-timeout 120 \
+                --body "$body" response.json; then
+              break
+            fi
+            echo "Attempt $attempt failed, retrying in 20 seconds"
+            sleep 20
+          done
+          cat response.json
+          jq -e '(if type == "array" then .[0] else . end) | has("probability")' response.json > /dev/null \
+            || { echo "::error::Endpoint response has no probability"; exit 1; }
+
+      - name: Summary
+        env:
+          ARN: ${{ steps.pick.outputs.arn }}
+          VERSION: ${{ steps.pick.outputs.version }}
+        run: |
+          config=$(aws sagemaker describe-endpoint --endpoint-name "$ENDPOINT_NAME" \
+            --query EndpointConfigName --output text)
+          guardrail=$(jq -r '."noshow-serving".GuardrailId' outputs.json)
+          {
+            echo "## Deployed model version $VERSION"
+            echo ""
+            echo "| Item | Value |"
+            echo "|---|---|"
+            echo "| Model package | \`$ARN\` |"
+            echo "| Endpoint | \`$ENDPOINT_NAME\` |"
+            echo "| Endpoint config (live version) | \`$config\` |"
+            echo "| Guardrail ID | \`$guardrail\` |"
+            echo ""
+            echo "Smoke test response:"
+            echo '```json'
+            cat response.json
+            echo ""
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
