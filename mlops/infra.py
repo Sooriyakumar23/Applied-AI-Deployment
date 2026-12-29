@@ -1,8 +1,9 @@
-"""AWS infrastructure as code (CDK): access identities and training resources."""
+"""AWS infrastructure as code (CDK): access identities, training resources and serving."""
 import os
 
 import aws_cdk as cdk
 import yaml
+from aws_cdk import aws_bedrock as bedrock
 from aws_cdk import aws_iam as iam
 from aws_cdk import aws_sagemaker as sagemaker
 
@@ -119,8 +120,108 @@ class TrainingStack(cdk.Stack):
         )
 
 
+class ServingStack(cdk.Stack):
+    """An approved model version on the serverless endpoint, and the Bedrock guardrail."""
+
+    def __init__(self, scope, construct_id, package_arn, version, **kwargs):
+        super().__init__(scope, construct_id, **kwargs)
+        serving = CONFIG["serving"]
+
+        # The container comes from the approved model package; the role lets it read the code from S3
+        model = sagemaker.CfnModel(
+            self, "Model",
+            model_name=f"{PROJECT}-model-v{version}",
+            execution_role_arn=f"arn:aws:iam::{self.account}:role/{PROJECT}-sagemaker-role",
+            primary_container=sagemaker.CfnModel.ContainerDefinitionProperty(model_package_name=package_arn),
+        )
+        # The version in the config name is how you verify which model is live
+        config = sagemaker.CfnEndpointConfig(
+            self, "EndpointConfig",
+            endpoint_config_name=f"{PROJECT}-config-v{version}",
+            production_variants=[sagemaker.CfnEndpointConfig.ProductionVariantProperty(
+                variant_name="AllTraffic",
+                model_name=model.attr_model_name,
+                serverless_config=sagemaker.CfnEndpointConfig.ServerlessConfigProperty(
+                    memory_size_in_mb=serving["memory_mb"],
+                    max_concurrency=serving["max_concurrency"],
+                ),
+            )],
+        )
+        endpoint = sagemaker.CfnEndpoint(
+            self, "Endpoint",
+            endpoint_name=ENDPOINT_NAME,
+            endpoint_config_name=config.attr_endpoint_config_name,
+        )
+
+        guardrail = bedrock.CfnGuardrail(
+            self, "Guardrail",
+            name=f"{PROJECT}-guardrail",
+            description="Keeps appointment reminders free of unsafe content, medical advice and personal data",
+            content_policy_config=bedrock.CfnGuardrail.ContentPolicyConfigProperty(filters_config=[
+                *[
+                    bedrock.CfnGuardrail.ContentFilterConfigProperty(
+                        type=kind, input_strength="HIGH", output_strength="HIGH"
+                    )
+                    for kind in ("HATE", "INSULTS", "SEXUAL", "VIOLENCE", "MISCONDUCT")
+                ],
+                # Prompt attacks only make sense on input, so the output strength must be NONE
+                bedrock.CfnGuardrail.ContentFilterConfigProperty(
+                    type="PROMPT_ATTACK", input_strength="HIGH", output_strength="NONE"
+                ),
+            ]),
+            topic_policy_config=bedrock.CfnGuardrail.TopicPolicyConfigProperty(topics_config=[
+                bedrock.CfnGuardrail.TopicConfigProperty(
+                    name="MedicalAdvice",
+                    type="DENY",
+                    definition="Diagnoses, test results, symptoms, treatments, medication or any other "
+                               "medical advice or health information about a patient.",
+                    examples=[
+                        "Tell the patient their blood test shows diabetes.",
+                        "Advise the patient to double their medication before the visit.",
+                    ],
+                ),
+            ]),
+            sensitive_information_policy_config=bedrock.CfnGuardrail.SensitiveInformationPolicyConfigProperty(
+                pii_entities_config=[
+                    bedrock.CfnGuardrail.PiiEntityConfigProperty(type=kind, action="ANONYMIZE")
+                    for kind in ("NAME", "PHONE", "EMAIL", "ADDRESS")
+                ],
+                regexes_config=[bedrock.CfnGuardrail.RegexConfigProperty(
+                    name="SriLankanNIC",
+                    description="Old NIC: 9 digits and V or X; new NIC: 12 digits",
+                    pattern=r"\b(\d{9}[VvXx]|\d{12})\b",
+                    action="ANONYMIZE",
+                )],
+            ),
+            word_policy_config=bedrock.CfnGuardrail.WordPolicyConfigProperty(words_config=[
+                bedrock.CfnGuardrail.WordConfigProperty(text=word)
+                for word in (
+                    "diagnosis", "diagnosed", "test result", "prescription",
+                    "medication", "diabetes", "hypertension", "cancer", "HIV",
+                )
+            ]),
+            blocked_input_messaging="This note can't be used to draft a reminder. "
+                                    "Remove medical details or instructions and try again.",
+            blocked_outputs_messaging="The drafted reminder was blocked by the safety guardrail.",
+        )
+
+        cdk.CfnOutput(self, "EndpointName", value=endpoint.attr_endpoint_name)
+        cdk.CfnOutput(self, "ModelVersion", value=str(version))
+        cdk.CfnOutput(self, "EndpointConfigName", value=config.attr_endpoint_config_name)
+        cdk.CfnOutput(self, "GuardrailId", value=guardrail.attr_guardrail_id)
+
+
 app = cdk.App()
 env = cdk.Environment(account=os.environ.get("CDK_DEFAULT_ACCOUNT"), region=CONFIG["region"])
 AccessStack(app, f"{PROJECT}-access", env=env)
 TrainingStack(app, f"{PROJECT}-training", env=env)
+# Only the deploy and destroy workflows pass a model package, so other commands skip this stack
+package_arn = app.node.try_get_context("model_package_arn")
+if package_arn:
+    ServingStack(
+        app, f"{PROJECT}-serving",
+        package_arn=package_arn,
+        version=str(app.node.try_get_context("model_version") or "0"),
+        env=env,
+    )
 app.synth()
