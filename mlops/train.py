@@ -12,7 +12,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import precision_recall_curve, roc_auc_score
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.preprocessing import Binarizer, FunctionTransformer, OneHotEncoder, StandardScaler
 
 CATEGORICAL = ["gender", "neighbourhood", "appointment_weekday"]
 NUMERIC = [
@@ -26,9 +26,17 @@ SEED = 42
 
 def build_model():
     """Return an untrained pipeline: encoding and scaling, then logistic regression."""
+    # Same-day appointments are rarely missed (about 5% against 23-33% for any later day),
+    # a step a straight-line lead_days term cannot capture. Built-in transformers only, so the
+    # saved model loads in any process (a function defined here would be pickled as __main__).
     columns = ColumnTransformer([
         ("categorical", OneHotEncoder(handle_unknown="ignore"), CATEGORICAL),
         ("numeric", StandardScaler(), NUMERIC),
+        ("booked_ahead", Binarizer(threshold=0), ["lead_days"]),  # 0 = same day, 1 = booked ahead
+        ("log_lead_days", Pipeline([
+            ("log", FunctionTransformer(np.log1p)),
+            ("scale", StandardScaler()),
+        ]), ["lead_days"]),
     ])
     # No class weights, so the predicted probabilities stay close to the real no-show rate
     return Pipeline([("columns", columns), ("model", LogisticRegression(max_iter=1000))])
