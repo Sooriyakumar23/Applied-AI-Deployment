@@ -1,0 +1,62 @@
+# Run the tests, then the SageMaker training pipeline. Started by hand only, never on push.
+name: train
+
+on:
+  workflow_dispatch:
+    inputs:
+      sample_fraction:
+        description: "Share of the dataset to use (0.1 for a fast first run, 1.0 for the real model)"
+        required: false
+        default: "1.0"
+
+concurrency: train
+
+permissions:
+  id-token: write   # lets the job get the GitHub OIDC token that AWS trusts
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Install requirements
+        run: |
+          pip install -r mlops/requirements.txt
+          # app/requirements.txt arrives with the app; skip it until then
+          if [ -f app/requirements.txt ]; then pip install -r app/requirements.txt; fi
+      - name: Run tests
+        run: pytest tests.py -v
+
+  train:
+    needs: test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mlops
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"   # the CDK CLI needs Node 22 or later
+      - name: Install CDK and requirements
+        run: |
+          npm install -g aws-cdk
+          pip install -r requirements.txt
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Deploy training infrastructure
+        run: cdk deploy noshow-training --app "python infra.py" --require-approval never
+      - name: Run SageMaker pipeline
+        env:
+          SAMPLE_FRACTION: ${{ inputs.sample_fraction }}
+          GIT_SHA: ${{ github.sha }}
+        run: python pipeline.py --git-sha "$GIT_SHA" --sample-fraction "$SAMPLE_FRACTION"
