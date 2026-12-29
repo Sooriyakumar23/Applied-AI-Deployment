@@ -1,0 +1,86 @@
+# Approve or reject a registered model version. An approval starts the deploy workflow.
+name: approve
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Model version number from the train summary (e.g. 1)"
+        required: true
+      decision:
+        description: "Approve or reject this version"
+        required: true
+        type: choice
+        options:
+          - Approved
+          - Rejected
+      note:
+        description: "Reason for the decision (e.g. AUC 0.66, recall 0.58, meets release criteria)"
+        required: true
+
+concurrency: approve
+
+permissions:
+  id-token: write   # GitHub OIDC token for AWS
+  contents: read
+  actions: write    # needed to start the deploy workflow
+
+jobs:
+  approve:
+    runs-on: ubuntu-latest
+    # GitHub waits here until a required reviewer of this environment approves the run
+    environment: model-approval
+    # Inputs go through env variables, never straight into the scripts, to prevent script injection
+    env:
+      VERSION: ${{ inputs.version }}
+      DECISION: ${{ inputs.decision }}
+      NOTE: ${{ inputs.note }}
+      ACTOR: ${{ github.actor }}
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Check the version is pending
+        id: package
+        run: |
+          if ! [[ "$VERSION" =~ ^[0-9]+$ ]]; then
+            echo "::error::Version must be a number, got '$VERSION'"
+            exit 1
+          fi
+          account=$(aws sts get-caller-identity --query Account --output text)
+          arn="arn:aws:sagemaker:${AWS_REGION}:${account}:model-package/noshow-models/${VERSION}"
+          status=$(aws sagemaker describe-model-package --model-package-name "$arn" \
+            --query ModelApprovalStatus --output text)
+          if [ "$status" != "PendingManualApproval" ]; then
+            echo "::error::Version $VERSION is $status, only PendingManualApproval can be decided"
+            exit 1
+          fi
+          echo "arn=$arn" >> "$GITHUB_OUTPUT"
+
+      - name: Record the decision
+        env:
+          ARN: ${{ steps.package.outputs.arn }}
+        run: |
+          aws sagemaker update-model-package \
+            --model-package-arn "$ARN" \
+            --model-approval-status "$DECISION" \
+            --approval-description "$NOTE (by $ACTOR)"
+          {
+            echo "## Model version $VERSION → $DECISION"
+            echo ""
+            echo "- Package: \`$ARN\`"
+            echo "- Note: $NOTE"
+            echo "- Decided by: $ACTOR"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Start the deployment
+        if: inputs.decision == 'Approved'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REF: ${{ github.ref_name }}
+        run: |
+          gh workflow run deploy.yml --ref "$REF" -f version="$VERSION"
+          echo "- Deploy workflow started for version $VERSION" >> "$GITHUB_STEP_SUMMARY"
