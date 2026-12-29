@@ -1,0 +1,82 @@
+# Delete every billable resource once the evidence is captured. The noshow-access stack is removed by hand at the end.
+name: destroy
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type DESTROY to delete the endpoint, guardrail, pipeline, model versions and S3 files"
+        required: true
+
+concurrency: destroy
+
+permissions:
+  id-token: write   # GitHub OIDC token for AWS
+  contents: read
+
+jobs:
+  destroy:
+    if: inputs.confirm == 'DESTROY'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mlops
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"   # the CDK CLI needs Node 22 or later
+      - name: Install CDK and requirements
+        run: |
+          npm install -g aws-cdk
+          pip install -r requirements.txt
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      # 1. The endpoint uses the model packages, so it goes first. The dummy values only let CDK find the stack.
+      - name: Destroy serving stack (endpoint and guardrail)
+        run: |
+          cdk destroy noshow-serving --app "python infra.py" --force \
+            -c model_package_arn=none -c model_version=0
+          echo "- Serving stack (endpoint, endpoint config, model, guardrail) destroyed" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Delete pipeline
+        run: |
+          if aws sagemaker delete-pipeline --pipeline-name noshow-pipeline; then
+            echo "- Pipeline noshow-pipeline deleted" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- Pipeline noshow-pipeline not found (already deleted)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # The model package group can only be deleted once it is empty
+      - name: Delete model versions
+        run: |
+          arns=$(aws sagemaker list-model-packages --model-package-group-name noshow-models \
+            --query 'ModelPackageSummaryList[].ModelPackageArn' --output text 2>/dev/null || true)
+          count=0
+          for arn in $arns; do
+            [ "$arn" = "None" ] && continue
+            aws sagemaker delete-model-package --model-package-name "$arn"
+            echo "Deleted $arn"
+            count=$((count + 1))
+          done
+          echo "- $count model version(s) deleted from noshow-models" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Destroy training stack (SageMaker role and model group)
+        run: |
+          cdk destroy noshow-training --app "python infra.py" --force
+          echo "- Training stack (SageMaker role, model package group) destroyed" >> "$GITHUB_STEP_SUMMARY"
+
+      # Only the noshow/ folder: the rest of the SageMaker bucket is left alone
+      - name: Delete S3 files
+        run: |
+          account=$(aws sts get-caller-identity --query Account --output text)
+          aws s3 rm "s3://sagemaker-${AWS_REGION}-${account}/noshow/" --recursive
+          echo "- S3 files under s3://sagemaker-${AWS_REGION}-${account}/noshow/ deleted" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "noshow-access is kept: remove it by hand from your laptop at the very end." >> "$GITHUB_STEP_SUMMARY"
