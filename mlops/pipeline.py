@@ -8,7 +8,7 @@ os.environ.setdefault("SAGEMAKER_SUPPRESS_V2_WARNING", "1")
 
 import boto3  # noqa: E402
 import yaml  # noqa: E402
-from botocore.exceptions import WaiterError  # noqa: E402
+from botocore.exceptions import ClientError, WaiterError  # noqa: E402
 from sagemaker.inputs import TrainingInput  # noqa: E402
 from sagemaker.model_metrics import MetricsSource, ModelMetrics  # noqa: E402
 from sagemaker.processing import ProcessingInput, ProcessingOutput  # noqa: E402
@@ -210,6 +210,24 @@ def approved_baseline_auc(sm, s3):
     return float(read_s3_json(s3, uri)["metrics"]["roc_auc"]) if uri else 0.0
 
 
+def ensure_bucket(s3, bucket, region):
+    """Create the default SageMaker bucket if this account doesn't have it yet.
+
+    With a bucket prefix set, the SDK checks the bucket with ListObjectsV2, which reports a
+    missing bucket as NoSuchBucket, but it only creates the bucket on a plain 404.
+    """
+    try:
+        s3.head_bucket(Bucket=bucket)
+    except ClientError as error:
+        if error.response["Error"]["Code"] not in ("404", "NoSuchBucket"):
+            raise
+        options = {} if region == "us-east-1" else {
+            "CreateBucketConfiguration": {"LocationConstraint": region}
+        }
+        s3.create_bucket(Bucket=bucket, **options)
+        print(f"Created bucket {bucket}")
+
+
 def write_summary(status, report, version, baseline, execution_arn, failure=""):
     """Print the run result and add it to the GitHub job summary when running in Actions."""
     lines = [f"## Training pipeline: {status}", "", f"- Execution: `{execution_arn}`"]
@@ -239,12 +257,15 @@ def main():
     parser.add_argument("--sample-fraction", type=float, default=1.0)
     args = parser.parse_args()
 
-    boto_session = boto3.Session(region_name=CONFIG["region"])
-    session = PipelineSession(boto_session=boto_session, default_bucket_prefix=PROJECT)
+    region = CONFIG["region"]
+    boto_session = boto3.Session(region_name=region)
     sm, s3 = boto_session.client("sagemaker"), boto_session.client("s3")
-    bucket = session.default_bucket()
     account = boto_session.client("sts").get_caller_identity()["Account"]
     role = f"arn:aws:iam::{account}:role/{PROJECT}-sagemaker-role"
+    bucket = f"sagemaker-{region}-{account}"  # the SDK's default bucket name
+    ensure_bucket(s3, bucket, region)
+    session = PipelineSession(boto_session=boto_session, default_bucket=bucket, default_bucket_prefix=PROJECT)
+    session.default_bucket()
 
     data_prefix = f"{PROJECT}/data/{args.git_sha}"
     s3.upload_file(os.path.join(HERE, "data", "noshow.csv"), bucket, f"{data_prefix}/noshow.csv")
