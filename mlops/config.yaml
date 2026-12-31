@@ -21,7 +21,7 @@ bands:
   high_risk_fraction: 0.15   # cut 2: the riskiest 15% of appointments are "high"
 
 gate:
-  min_roc_auc: 0.65
+  min_roc_auc: 0.95
   min_recall: 0.55
   max_regression: 0.02       # a new model's AUC may be at most this far below the approved one
 
