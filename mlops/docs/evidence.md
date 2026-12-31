@@ -2,7 +2,7 @@
 
 Screenshots for each rubric item. Every image is in [evidence_image/](evidence_image/). To add one, save your screenshot over the file with the **same name** (PNG). Until then a "Screenshot missing" placeholder is shown.
 
-**Demo video (5 minutes or less):** _link_
+**Demo video (5 minutes or less):** https://drive.google.com/file/d/1hCDy2eksrl4zm_gqO4lR_5flKlg_89oj/view?usp=drive_link
 
 ## A. Model deployment and inference (50)
 
