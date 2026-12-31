@@ -16,23 +16,11 @@ Screenshots for each rubric item. Every image is in [evidence_image/](evidence_i
 
 ![SageMaker pipeline graph with every step green](evidence_image/a1-pipeline-graph.png)
 
-**S3 bucket `noshow/` folder with data, models and evaluation outputs**
-
-![S3 bucket noshow/ folder with data, models and evaluation outputs](evidence_image/a1-s3-noshow-folder.png)
-
 ### A2. Evaluation-based registration gate and failure test (10 marks)
 
 **`pytest tests.py -v` with 10 passing (noise, weak and regressed models rejected)**
 
 ![pytest tests.py -v with 10 passing (noise, weak and regressed models rejected)](evidence_image/a2-pytest-passing.png)
-
-**`train` run summary with Gate FAIL, its reason and no version registered**
-
-![train run summary with Gate FAIL, its reason and no version registered](evidence_image/a2-gate-failed-run.png)
-
-**SageMaker pipeline graph ending at `GateFailed` with its error message**
-
-![SageMaker pipeline graph ending at GateFailed with its error message](evidence_image/a2-gate-failed-graph.png)
 
 ### A3. Model registry, versioning and approval (10 marks)
 
@@ -44,19 +32,7 @@ Screenshots for each rubric item. Every image is in [evidence_image/](evidence_i
 
 ![approve run waiting for the required reviewer](evidence_image/a3-approve-waiting.png)
 
-**An approved version with its approval note**
-
-![An approved version with its approval note](evidence_image/a3-approved-version.png)
-
-**A rejected version with its note**
-
-![A rejected version with its note](evidence_image/a3-rejected-version.png)
-
 ### A4. Separate CI/CD deployment workflow (10 marks)
-
-**`deploy` run started automatically by an approval**
-
-![deploy run started automatically by an approval](evidence_image/a4-deploy-auto-started.png)
 
 **`deploy` run summary: version, endpoint config, guardrail ID and smoke test**
 
@@ -78,15 +54,7 @@ Screenshots for each rubric item. Every image is in [evidence_image/](evidence_i
 
 ### A6. Rollback strategy and verification (3 marks)
 
-Rollback procedure: [decision note](decision-note.md).
-
-**Manual `deploy` run with an older version**
-
-![Manual deploy run with an older version](evidence_image/a6-rollback-deploy-run.png)
-
-**`describe-endpoint` showing `noshow-config-v1` again**
-
-![describe-endpoint showing noshow-config-v1 again](evidence_image/a6-rollback-describe-endpoint.png)
+A live rollback is not required. The procedure and how to verify it are in the [decision note](decision-note.md) (rollback section).
 
 ## B. Foundation model integration (40)
 
@@ -110,19 +78,11 @@ Code: `Draft` schema and `check_draft` in [services.py](../../app/services.py).
 
 ![The phone/NIC note drafted, with "Personal details removed: 2 item(s)"](evidence_image/b3-redacted-note.png)
 
-**`noshow-guardrail` PII settings in Bedrock**
-
-![noshow-guardrail PII settings in Bedrock](evidence_image/b3-guardrail-pii-settings.png)
-
 ### B4. Output safety and guardrails (8 marks)
 
 **A prompt-injection note blocked, with the red warning and no reminder**
 
 ![A prompt-injection note blocked, with the red warning and no reminder](evidence_image/b4-prompt-injection-blocked.png)
-
-**A medical note blocked, with the red warning and no reminder**
-
-![A medical note blocked, with the red warning and no reminder](evidence_image/b4-medical-note-blocked.png)
 
 **`noshow-guardrail` configuration in Bedrock**
 
@@ -137,10 +97,6 @@ Code: `Draft` schema and `check_draft` in [services.py](../../app/services.py).
 **`BEDROCK_MODEL_ID=wrong` giving "AI service unavailable"**
 
 ![BEDROCK_MODEL_ID=wrong giving "AI service unavailable"](evidence_image/b5-bedrock-unavailable.png)
-
-**An expired session sending the user back to sign-in**
-
-![An expired session sending the user back to sign-in](evidence_image/b5-session-expired.png)
 
 ## C. Documentation and reproducibility (10)
 
