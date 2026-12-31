@@ -26,6 +26,14 @@ class AccessStack(cdk.Stack):
         provider = iam.OidcProviderNative(
             self, "GitHubOidc", url=f"https://{GITHUB_OIDC}", client_ids=["sts.amazonaws.com"]
         )
+        # Only workflows in this repository, on any branch or environment. Repositories with
+        # immutable subject claims send "repo:owner@<owner id>/name@<repo id>:...", which also
+        # stops a deleted repo from being re-created under the same name to take over the role.
+        owner, name = CONFIG["github_repo"].split("/")
+        subjects = [
+            f"repo:{owner}@{CONFIG['github_owner_id']}/{name}@{CONFIG['github_repo_id']}:*",
+            f"repo:{owner}/{name}:*",
+        ]
         deploy_role = iam.Role(
             self, "DeployRole",
             role_name=f"{PROJECT}-github-deploy",
@@ -33,8 +41,7 @@ class AccessStack(cdk.Stack):
                 provider.oidc_provider_arn,
                 conditions={
                     "StringEquals": {f"{GITHUB_OIDC}:aud": "sts.amazonaws.com"},
-                    # Only workflows in this repository, on any branch or environment
-                    "StringLike": {f"{GITHUB_OIDC}:sub": f"repo:{CONFIG['github_repo']}:*"},
+                    "StringLike": {f"{GITHUB_OIDC}:sub": subjects},
                 },
             ),
         )

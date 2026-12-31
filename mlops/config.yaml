@@ -2,6 +2,9 @@
 project: noshow
 region: us-east-1
 github_repo: Sooriyakumar23/Applied-AI-Deployment   # only this repo may assume the deploy role
+# GitHub's immutable OIDC subject adds these IDs (gh api repos/<owner>/<repo> --jq '.owner.id, .id')
+github_owner_id: 76905734
+github_repo_id: 1504152778
 
 training:
   sklearn_version: "1.2-1"           # SageMaker scikit-learn container
