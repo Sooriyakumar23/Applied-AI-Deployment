@@ -106,9 +106,9 @@ Code: `Draft` schema and `check_draft` in [services.py](../../app/services.py).
 
 ### B3. Sensitive data protection and PII handling (8 marks)
 
-**The expander showing `[PHONE]` and `[NIC]` in the redacted note**
+**The phone/NIC note drafted, with "Personal details removed: 2 item(s)"**
 
-![The expander showing [PHONE] and [NIC] in the redacted note](evidence_image/b3-redacted-note.png)
+![The phone/NIC note drafted, with "Personal details removed: 2 item(s)"](evidence_image/b3-redacted-note.png)
 
 **`noshow-guardrail` PII settings in Bedrock**
 
@@ -116,13 +116,13 @@ Code: `Draft` schema and `check_draft` in [services.py](../../app/services.py).
 
 ### B4. Output safety and guardrails (8 marks)
 
-**A prompt-injection note blocked, with the template shown**
+**A prompt-injection note blocked, with the red warning and no reminder**
 
-![A prompt-injection note blocked, with the template shown](evidence_image/b4-prompt-injection-blocked.png)
+![A prompt-injection note blocked, with the red warning and no reminder](evidence_image/b4-prompt-injection-blocked.png)
 
-**A medical note blocked, with the template shown**
+**A medical note blocked, with the red warning and no reminder**
 
-![A medical note blocked, with the template shown](evidence_image/b4-medical-note-blocked.png)
+![A medical note blocked, with the red warning and no reminder](evidence_image/b4-medical-note-blocked.png)
 
 **`noshow-guardrail` configuration in Bedrock**
 

@@ -1,0 +1,16 @@
+# Look of the front-desk app. Streamlit reads this when started from the repo root:
+#   streamlit run app\streamlit_app.py
+[theme]
+base = "light"
+primaryColor = "#2563eb"
+backgroundColor = "#f4f6fa"
+secondaryBackgroundColor = "#eef2f7"
+textColor = "#0f172a"
+borderColor = "#dfe4ec"
+showWidgetBorder = true
+font = "sans-serif"
+baseFontSize = 17
+baseRadius = "0.6rem"
+
+[client]
+toolbarMode = "minimal"
