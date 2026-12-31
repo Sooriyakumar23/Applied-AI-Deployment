@@ -47,6 +47,65 @@ def script(name):
     return os.path.relpath(os.path.join(HERE, name))
 
 
+def train_step(session, role, bucket, processor, train_data):
+    """Return the Train step and the S3 URI of its model.tar.gz.
+
+    config.yaml chooses how it runs: "training" is a SageMaker training job on training_instance;
+    "processing" runs the same train.py as a processing job on processing_instance, for accounts
+    whose training-instance quota is still 0. Both produce the same model.tar.gz.
+    """
+    hyperparameters = {
+        "target-recall": BANDS["target_recall"],
+        "high-risk-fraction": BANDS["high_risk_fraction"],
+    }
+    mode = TRAINING.get("train_with", "training")
+    if mode == "training":
+        estimator = SKLearn(
+            entry_point=script("train.py"),
+            framework_version=TRAINING["sklearn_version"],
+            py_version="py3",
+            role=role,
+            instance_type=TRAINING["training_instance"],
+            instance_count=1,
+            base_job_name=f"{PROJECT}-train",
+            output_path=f"s3://{bucket}/{PROJECT}/models",
+            hyperparameters=hyperparameters,
+            sagemaker_session=session,
+        )
+        step = TrainingStep(
+            name="Train",
+            step_args=estimator.fit({"train": TrainingInput(s3_data=train_data, content_type="text/csv")}),
+        )
+        return step, step.properties.ModelArtifacts.S3ModelArtifacts
+
+    if mode != "processing":
+        raise ValueError(f"training.train_with must be 'training' or 'processing', got '{mode}'")
+    step = ProcessingStep(
+        name="Train",
+        step_args=processor("train").run(
+            code=script("train.py"),
+            inputs=[ProcessingInput(source=train_data, destination="/opt/ml/processing/train")],
+            outputs=[ProcessingOutput(
+                output_name="model",
+                source="/opt/ml/processing/archive",
+                destination=Join(on="/", values=[
+                    f"s3://{bucket}/{PROJECT}/models", ExecutionVariables.PIPELINE_EXECUTION_ID,
+                ]),
+            )],
+            arguments=[
+                "--train", "/opt/ml/processing/train",
+                "--model-dir", "/opt/ml/processing/model",
+                "--archive-dir", "/opt/ml/processing/archive",
+                *[str(part) for name, value in hyperparameters.items() for part in (f"--{name}", value)],
+            ],
+        ),
+    )
+    # Using the step's own output property makes Evaluate and Register wait for Train
+    return step, Join(on="/", values=[
+        step.properties.ProcessingOutputConfig.Outputs["model"].S3Output.S3Uri, "model.tar.gz",
+    ])
+
+
 def build_pipeline(session, role, bucket, git_sha):
     """Return the pipeline definition; nothing runs until it is started."""
     input_data = ParameterString(name="InputData")
@@ -76,31 +135,8 @@ def build_pipeline(session, role, bucket, git_sha):
         ),
     )
 
-    estimator = SKLearn(
-        entry_point=script("train.py"),
-        framework_version=TRAINING["sklearn_version"],
-        py_version="py3",
-        role=role,
-        instance_type=TRAINING["training_instance"],
-        instance_count=1,
-        base_job_name=f"{PROJECT}-train",
-        output_path=f"s3://{bucket}/{PROJECT}/models",
-        hyperparameters={
-            "target-recall": BANDS["target_recall"],
-            "high-risk-fraction": BANDS["high_risk_fraction"],
-        },
-        sagemaker_session=session,
-    )
-    train = TrainingStep(
-        name="Train",
-        step_args=estimator.fit({
-            "train": TrainingInput(
-                s3_data=preprocess.properties.ProcessingOutputConfig.Outputs["train"].S3Output.S3Uri,
-                content_type="text/csv",
-            ),
-        }),
-    )
-    model_data = train.properties.ModelArtifacts.S3ModelArtifacts
+    train_data = preprocess.properties.ProcessingOutputConfig.Outputs["train"].S3Output.S3Uri
+    train, model_data = train_step(session, role, bucket, processor, train_data)
 
     evaluation_uri = Join(on="/", values=[
         f"s3://{bucket}/{PROJECT}/evaluation", ExecutionVariables.PIPELINE_EXECUTION_ID,

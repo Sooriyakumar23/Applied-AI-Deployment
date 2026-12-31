@@ -10,6 +10,11 @@ training:
   sklearn_version: "1.2-1"           # SageMaker scikit-learn container
   processing_instance: ml.t3.medium
   training_instance: ml.m5.large
+  # How the Train step runs: "training" = SageMaker training job on training_instance,
+  # "processing" = the same train.py as a processing job on processing_instance.
+  # New accounts have a training-instance quota of 0; switch back to "training" once
+  # "ml.m5.large for training job usage" is raised in Service Quotas.
+  train_with: processing
 
 bands:
   target_recall: 0.60        # cut 1: still catch about 60% of no-shows

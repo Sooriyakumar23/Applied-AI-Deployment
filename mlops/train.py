@@ -3,6 +3,7 @@ import argparse
 import glob
 import json
 import os
+import tarfile
 
 import joblib
 import numpy as np
@@ -103,6 +104,8 @@ def main():
     parser.add_argument("--high-risk-fraction", type=float, default=0.15)
     parser.add_argument("--train", default=os.environ.get("SM_CHANNEL_TRAIN", "/opt/ml/input/data/train"))
     parser.add_argument("--model-dir", default=os.environ.get("SM_MODEL_DIR", "/opt/ml/model"))
+    # A training job packs model-dir into model.tar.gz itself; a processing job needs us to do it
+    parser.add_argument("--archive-dir", default=None)
     args = parser.parse_args()
 
     files = sorted(glob.glob(os.path.join(args.train, "*.csv")))
@@ -120,7 +123,13 @@ def main():
     print(f"cut1 {cut1:.4f}, cut2 {cut2:.4f}")
 
     os.makedirs(args.model_dir, exist_ok=True)
-    joblib.dump({"model": model, "cut1": cut1, "cut2": cut2}, os.path.join(args.model_dir, "model.joblib"))
+    model_path = os.path.join(args.model_dir, "model.joblib")
+    joblib.dump({"model": model, "cut1": cut1, "cut2": cut2}, model_path)
+
+    if args.archive_dir:
+        os.makedirs(args.archive_dir, exist_ok=True)
+        with tarfile.open(os.path.join(args.archive_dir, "model.tar.gz"), "w:gz") as tar:
+            tar.add(model_path, arcname="model.joblib")
 
 
 if __name__ == "__main__":
